@@ -1,66 +1,60 @@
-import json
 import os
 import threading
-import gspread
 import pandas as pd
 from flask import Flask, render_template, redirect, jsonify, request
-from google.oauth2.service_account import Credentials
 
 from peer_runner import run_peer_automation
 
 app = Flask(__name__)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CREDENTIALS_FILE = os.path.join(BASE_DIR, "credentials.json")
+# ============================================================
+# DONO GOOGLE SHEETS LINKS & DIRECT CSV EXPORT URLS
+# ============================================================
+FARMER_SHEET_ID = "1yWMzFll5UeVKLUfr52r5Qb1hXBBVsKiCAyXOabbsz1k"
+FARMER_SHEET_GID = "1700506231"
+FARMER_SHEET_URL = (
+    f"https://docs.google.com/spreadsheets/d/{FARMER_SHEET_ID}"
+    f"/edit?gid={FARMER_SHEET_GID}#gid={FARMER_SHEET_GID}"
+)
+FARMER_CSV_URL = (
+    f"https://docs.google.com/spreadsheets/d/{FARMER_SHEET_ID}"
+    f"/export?format=csv&gid={FARMER_SHEET_GID}"
+)
 
-SHEET_ID = os.environ.get("SHEET_ID", "").strip()
-SHEET_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/edit"
+MEMBER_SHEET_ID = "1dXKblaVm_HKjJO4RC6evCJ0bZqiKj-ewQEe5nWBqhJA"
+MEMBER_SHEET_GID = "1788937866"
+MEMBER_SHEET_URL = (
+    f"https://docs.google.com/spreadsheets/d/{MEMBER_SHEET_ID}"
+    f"/edit?gid={MEMBER_SHEET_GID}#gid={MEMBER_SHEET_GID}"
+)
+MEMBER_CSV_URL = (
+    f"https://docs.google.com/spreadsheets/d/{MEMBER_SHEET_ID}"
+    f"/export?format=csv&gid={MEMBER_SHEET_GID}"
+)
 
-FARMER_CSV = os.path.join(BASE_DIR, "farmer_yields.csv")
-PEER_CSV = os.path.join(BASE_DIR, "peer_members.csv")
+PGS_URL = "https://pgsindia-ncof.gov.in/NF/"
 
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
-
-# Live status track karne ke liye
 JOB_STATUS = {"running": False, "logs": []}
-
-
-def get_gspread_client():
-    creds_json = os.environ.get("GOOGLE_CREDENTIALS_JSON")
-    if creds_json:
-        info = json.loads(creds_json)
-        creds = Credentials.from_service_account_info(info, scopes=SCOPES)
-    else:
-        creds = Credentials.from_service_account_file(CREDENTIALS_FILE, scopes=SCOPES)
-    return gspread.authorize(creds)
-
-
-def sync_sheets_to_csv():
-    gc = get_gspread_client()
-    sh = gc.open_by_key(SHEET_ID)
-
-    farmers_data = sh.worksheet("Farmers").get_all_records()
-    pd.DataFrame(farmers_data).to_csv(FARMER_CSV, index=False, encoding="utf-8")
-
-    members_data = sh.worksheet("Members").get_all_records()
-    pd.DataFrame(members_data).to_csv(PEER_CSV, index=False, encoding="utf-8")
-
-    return len(farmers_data), len(members_data)
 
 
 @app.route("/")
 def home():
-    return render_template("index.html", sheet_url=SHEET_URL)
+    return render_template(
+        "index.html",
+        farmer_sheet_url=FARMER_SHEET_URL,
+        member_sheet_url=MEMBER_SHEET_URL,
+        pgs_url=PGS_URL
+    )
 
 
 @app.route("/open-farmers")
 def open_farmers():
-    return redirect(SHEET_URL)
+    return redirect(FARMER_SHEET_URL)
 
 
 @app.route("/open-members")
 def open_members():
-    return redirect(SHEET_URL)
+    return redirect(MEMBER_SHEET_URL)
 
 
 @app.route("/status")
@@ -78,13 +72,18 @@ def run_pgs():
     if not cookie_header:
         return jsonify({"status": "error", "message": "Please PGS Session Cookie paste karein."}), 400
 
+    # Test reading both Google Sheets as CSV directly
     try:
-        farmer_count, member_count = sync_sheets_to_csv()
+        farmer_count = len(pd.read_csv(FARMER_CSV_URL, dtype=str, keep_default_na=False))
+        member_count = len(pd.read_csv(MEMBER_CSV_URL, dtype=str, keep_default_na=False))
     except Exception as e:
-        return jsonify({"status": "error", "message": f"Google Sheet sync error: {e}"}), 500
+        return jsonify({
+            "status": "error",
+            "message": f"Google Sheet CSV read error (Share -> 'Anyone with the link' check karein): {e}"
+        }), 500
 
     JOB_STATUS["running"] = True
-    JOB_STATUS["logs"] = [f"Synced: {farmer_count} farmers, {member_count} member rows."]
+    JOB_STATUS["logs"] = [f"Loaded from Google Sheets: {farmer_count} farmers, {member_count} member rows."]
 
     def log_fn(msg):
         JOB_STATUS["logs"].append(str(msg))
@@ -92,9 +91,10 @@ def run_pgs():
 
     def worker():
         try:
+            # Direct Google Sheet CSV URLs pass ho rahe hain
             run_peer_automation(
-                peer_csv=PEER_CSV,
-                farmer_csv=FARMER_CSV,
+                peer_csv=MEMBER_CSV_URL,
+                farmer_csv=FARMER_CSV_URL,
                 cookie_header=cookie_header,
                 log=log_fn
             )
@@ -108,7 +108,7 @@ def run_pgs():
 
     return jsonify({
         "status": "started",
-        "message": f"Sync complete ({farmer_count} farmers). Background automation start ho gaya!"
+        "message": f"Google Sheets loaded ({farmer_count} farmers). Automation start ho gaya!"
     })
 
 
