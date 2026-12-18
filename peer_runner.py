@@ -26,8 +26,19 @@ class PGSSession:
     def start_and_get_captcha(self, captcha_path):
         self.close()
         self.pw = sync_playwright().start()
-        self.browser = self.pw.chromium.launch(headless=True)
-        self.context = self.browser.new_context(viewport={"width": 1366, "height": 900})
+        self.browser = self.pw.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"]
+        )
+        self.context = self.browser.new_context(
+            viewport={"width": 1366, "height": 900},
+            user_agent=(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/131.0.0.0 Safari/537.36"
+            ),
+            locale="en-IN"
+        )
         self.page = self.context.new_page()
         self.page.set_default_timeout(PAGE_TIMEOUT)
         self.page.on("dialog", lambda d: d.accept())
@@ -43,16 +54,23 @@ class PGSSession:
         if not page:
             raise RuntimeError("Pehle 'Load Login & CAPTCHA' par click karein.")
 
-        # Aam PGS/ASP.NET/Java login inputs (website ke hisaab se adjust kar sakte hain)
-        page.locator('input[type="text"], input[name*="user" i], input[id*="user" i]').first.fill(username)
+        # Login inputs (website ke hisaab se adjust kar sakte hain)
+        page.locator(
+            'input[type="text"], input[name*="user" i], input[id*="user" i]'
+        ).first.fill(username)
         page.locator('input[type="password"]').first.fill(password)
 
         # CAPTCHA input box
-        captcha_input = page.locator('input[name*="captcha" i], input[id*="captcha" i]').first
+        captcha_input = page.locator(
+            'input[name*="captcha" i], input[id*="captcha" i]'
+        ).first
         captcha_input.fill(captcha)
 
         # Login / Submit button click
-        page.locator('button[type="submit"], input[type="submit"], button:has-text("Login"), button:has-text("Sign In")').first.click()
+        page.locator(
+            'button[type="submit"], input[type="submit"], '
+            'button:has-text("Login"), button:has-text("Sign In")'
+        ).first.click()
         page.wait_for_timeout(3000)
 
     def run_automation(self, peer_csv, farmer_csv, log=print):
