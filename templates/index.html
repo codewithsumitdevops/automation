@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PGS Render Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 30px; }
+    .card { max-width: 520px; margin: auto; background: #fff; padding: 28px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; text-align: center; }
+    .btn { display: block; width: 100%; padding: 13px; margin: 10px 0; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; color: #fff; text-align: center; text-decoration: none; cursor: pointer; box-sizing: border-box; }
+    .btn-farmer { background: #16a34a; }
+    .btn-member { background: #2563eb; }
+    .btn-pgs    { background: #ea580c; }
+    textarea { width: 100%; height: 70px; margin-top: 8px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; font-size: 12px; }
+    pre { background: #111827; color: #10b981; padding: 12px; border-radius: 8px; font-size: 12px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>PGS Automation (Render)</h2>
+
+    <a href="/open-farmers" target="_blank" class="btn btn-farmer">1. Open Farmer List (Google Sheet)</a>
+    <a href="/open-members" target="_blank" class="btn btn-member">2. Open Member List (Google Sheet)</a>
+
+    <label for="cookie"><strong>PGS Session Cookie</strong> (Chrome DevTools &rarr; Network &rarr; Cookie):</label>
+    <textarea id="cookie" placeholder="JSESSIONID=xxxx; ..."></textarea>
+
+    <button class="btn btn-pgs" onclick="startPGS()">3. Sync Sheet &amp; Run PGS Automation</button>
+
+    <pre id="logs">Ready...</pre>
+  </div>
+
+  <script>
+    let poller = null;
+
+    async function startPGS() {
+      const cookie = document.getElementById("cookie").value.trim();
+      const logs = document.getElementById("logs");
+      logs.innerText = "Starting...";
+
+      const res = await fetch("/run-pgs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cookie })
+      });
+      const data = await res.json();
+      logs.innerText = data.message;
+
+      if (res.ok && !poller) {
+        poller = setInterval(async () => {
+          const s = await (await fetch("/status")).json();
+          logs.innerText = s.logs.join("\n");
+          if (!s.running) { clearInterval(poller); poller = null; }
+        }, 2000);
+      }
+    }
+  </script>
+</body>
+</html>
