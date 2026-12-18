@@ -3,4 +3,4 @@ gunicorn
 gspread
 google-auth
 pandas
-playwright
+playwright==1.66.0
