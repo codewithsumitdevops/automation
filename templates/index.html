@@ -7,42 +7,48 @@
     body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0; padding: 30px; }
     .card { max-width: 520px; margin: auto; background: #fff; padding: 28px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
     h2 { margin-top: 0; text-align: center; }
-    .btn { display: block; width: 100%; padding: 13px; margin: 10px 0; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; color: #fff; text-align: center; text-decoration: none; cursor: pointer; box-sizing: border-box; }
+    .step-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px; margin: 12px 0; }
+    .btn { display: block; width: 100%; padding: 13px; margin: 8px 0; border: none; border-radius: 8px; font-size: 15px; font-weight: bold; color: #fff; text-align: center; text-decoration: none; cursor: pointer; box-sizing: border-box; }
     .btn-farmer { background: #16a34a; }
     .btn-member { background: #2563eb; }
-    .btn-portal { background: #7c3aed; }
-    .btn-pgs    { background: #ea580c; }
-    textarea { width: 100%; height: 70px; margin-top: 8px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; font-size: 12px; }
-    pre { background: #111827; color: #10b981; padding: 12px; border-radius: 8px; font-size: 12px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; }
+    .btn-login  { background: #7c3aed; }
+    .btn-start  { background: #ea580c; }
+    .btn-start:disabled { background: #9ca3af; cursor: not-allowed; }
+    textarea { width: 100%; height: 65px; margin-top: 6px; padding: 8px; border: 1px solid #d1d5db; border-radius: 6px; box-sizing: border-box; font-size: 12px; }
+    pre { background: #111827; color: #10b981; padding: 12px; border-radius: 8px; font-size: 12px; max-height: 240px; overflow-y: auto; white-space: pre-wrap; margin-top: 12px; }
   </style>
 </head>
 <body>
   <div class="card">
     <h2>PGS Automation Dashboard</h2>
 
-    <!-- 1. Farmer List: Direct Chrome tab mein khulega -->
+    <!-- Google Sheets -->
     <a href="{{ farmer_sheet_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-farmer">
       1. Open Farmer List (Google Sheet)
     </a>
-
-    <!-- 2. Member List: Direct Chrome tab mein khulega -->
     <a href="{{ member_sheet_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-member">
       2. Open Member List (Google Sheet)
     </a>
 
-    <!-- 3. PGS Portal Chrome mein seedha kholne ke liye -->
-    <a href="{{ pgs_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-portal">
-      3. Open PGS Portal in Chrome (Login &amp; Copy Cookie)
-    </a>
+    <!-- Step 1: Login -->
+    <div class="step-box">
+      <strong>Step 1: Login to PGS Portal</strong>
+      <a href="{{ pgs_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-login">
+        Open PGS Portal (Login First)
+      </a>
+      <label for="cookie"><small>Login ke baad Session Cookie paste karein:</small></label>
+      <textarea id="cookie" placeholder="JSESSIONID=xxxx; ..."></textarea>
+    </div>
 
-    <label for="cookie"><strong>PGS Session Cookie</strong> (Chrome DevTools &rarr; Network &rarr; Cookie):</label>
-    <textarea id="cookie" placeholder="JSESSIONID=xxxx; ..."></textarea>
+    <!-- Step 2: Start Button -->
+    <div class="step-box">
+      <strong>Step 2: Run Automation</strong>
+      <button id="startBtn" class="btn btn-start" onclick="startPGS()">
+        ▶ Start Automation (After Login)
+      </button>
+    </div>
 
-    <button class="btn btn-pgs" onclick="startPGS()">
-      4. Sync Both Sheets &amp; Run PGS Automation
-    </button>
-
-    <pre id="logs">Ready...</pre>
+    <pre id="logs">Waiting for Login &amp; Start click...</pre>
   </div>
 
   <script>
@@ -51,29 +57,42 @@
     async function startPGS() {
       const cookie = document.getElementById("cookie").value.trim();
       const logs = document.getElementById("logs");
+      const startBtn = document.getElementById("startBtn");
 
       if (!cookie) {
-        window.open("{{ pgs_url }}", "_blank");
-        logs.innerText = "Pehle khule huye Chrome tab mein Login karein, phir Cookie copy karke yahan paste karein.";
+        logs.innerText = "⚠️ Pehle Step 1 mein Login karke PGS Session Cookie paste karein.";
         return;
       }
 
-      logs.innerText = "Starting...";
+      startBtn.disabled = true;
+      logs.innerText = "Starting automation...";
 
-      const res = await fetch("/run-pgs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cookie })
-      });
-      const data = await res.json();
-      logs.innerText = data.message;
+      try {
+        const res = await fetch("/run-pgs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cookie })
+        });
+        const data = await res.json();
+        logs.innerText = data.message;
 
-      if (res.ok && !poller) {
-        poller = setInterval(async () => {
-          const s = await (await fetch("/status")).json();
-          logs.innerText = s.logs.join("\n");
-          if (!s.running) { clearInterval(poller); poller = null; }
-        }, 2000);
+        if (res.ok && !poller) {
+          poller = setInterval(async () => {
+            const s = await (await fetch("/status")).json();
+            logs.innerText = s.logs.join("\n");
+            logs.scrollTop = logs.scrollHeight;
+            if (!s.running) {
+              clearInterval(poller);
+              poller = null;
+              startBtn.disabled = false;
+            }
+          }, 2000);
+        } else {
+          startBtn.disabled = false;
+        }
+      } catch (err) {
+        logs.innerText = "Error: " + err;
+        startBtn.disabled = false;
       }
     }
   </script>
