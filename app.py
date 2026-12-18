@@ -1,15 +1,13 @@
 import os
 import threading
 import pandas as pd
-from flask import Flask, render_template, jsonify, request, send_file
+from flask import Flask, render_template, jsonify, request
 
-from peer_runner import PGSSession
+from peer_runner import run_peer_automation
 
 app = Flask(__name__)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CAPTCHA_IMG = os.path.join(BASE_DIR, "captcha_preview.png")
-
+# Dono Google Sheets Links & CSV Export URLs
 FARMER_SHEET_ID = "1yWMzFll5UeVKLUfr52r5Qb1hXBBVsKiCAyXOabbsz1k"
 FARMER_SHEET_GID = "1700506231"
 FARMER_SHEET_URL = f"https://docs.google.com/spreadsheets/d/{FARMER_SHEET_ID}/edit?gid={FARMER_SHEET_GID}#gid={FARMER_SHEET_GID}"
@@ -20,7 +18,8 @@ MEMBER_SHEET_GID = "1788937866"
 MEMBER_SHEET_URL = f"https://docs.google.com/spreadsheets/d/{MEMBER_SHEET_ID}/edit?gid={MEMBER_SHEET_GID}#gid={MEMBER_SHEET_GID}"
 MEMBER_CSV_URL = f"https://docs.google.com/spreadsheets/d/{MEMBER_SHEET_ID}/export?format=csv&gid={MEMBER_SHEET_GID}"
 
-session = PGSSession()
+PGS_URL = "https://pgsindia-ncof.gov.in/NF/"
+
 JOB_STATUS = {"running": False, "logs": []}
 
 
@@ -29,24 +28,9 @@ def home():
     return render_template(
         "index.html",
         farmer_sheet_url=FARMER_SHEET_URL,
-        member_sheet_url=MEMBER_SHEET_URL
+        member_sheet_url=MEMBER_SHEET_URL,
+        pgs_url=PGS_URL
     )
-
-
-@app.route("/load-login", methods=["POST"])
-def load_login():
-    try:
-        session.start_and_get_captcha(CAPTCHA_IMG)
-        return jsonify({"status": "ok", "message": "Login page loaded. CAPTCHA dekhkar submit karein."})
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
-@app.route("/captcha-img")
-def captcha_img():
-    if os.path.exists(CAPTCHA_IMG):
-        return send_file(CAPTCHA_IMG, mimetype="image/png")
-    return "No image", 404
 
 
 @app.route("/status")
@@ -54,21 +38,27 @@ def status():
     return jsonify(JOB_STATUS)
 
 
-@app.route("/login-and-start", methods=["POST"])
-def login_and_start():
+@app.route("/run-pgs", methods=["POST"])
+def run_pgs():
     if JOB_STATUS["running"]:
         return jsonify({"status": "busy", "message": "Automation pehle se chal raha hai."}), 409
 
     data = request.get_json(silent=True) or {}
-    username = (data.get("username") or "").strip()
-    password = (data.get("password") or "").strip()
-    captcha = (data.get("captcha") or "").strip()
+    cookie_header = (data.get("cookie") or "").strip()
+    if not cookie_header:
+        return jsonify({"status": "error", "message": "Please PGS Session Cookie paste karein."}), 400
 
-    if not username or not password or not captcha:
-        return jsonify({"status": "error", "message": "Username, Password aur CAPTCHA teeno bharein."}), 400
+    try:
+        farmer_count = len(pd.read_csv(FARMER_CSV_URL, dtype=str, keep_default_na=False))
+        member_count = len(pd.read_csv(MEMBER_CSV_URL, dtype=str, keep_default_na=False))
+    except Exception as e:
+        return jsonify({
+            "status": "error",
+            "message": f"Google Sheet CSV read error (Share -> Anyone with the link check karein): {e}"
+        }), 500
 
     JOB_STATUS["running"] = True
-    JOB_STATUS["logs"] = ["Submitting login to PGS portal..."]
+    JOB_STATUS["logs"] = [f"Loaded: {farmer_count} farmers, {member_count} member rows."]
 
     def log_fn(msg):
         JOB_STATUS["logs"].append(str(msg))
@@ -76,18 +66,24 @@ def login_and_start():
 
     def worker():
         try:
-            session.submit_login(username, password, captcha)
-            log_fn("Login submitted. Starting Google Sheet automation...")
-            session.run_automation(MEMBER_CSV_URL, FARMER_CSV_URL, log=log_fn)
+            run_peer_automation(
+                peer_csv=MEMBER_CSV_URL,
+                farmer_csv=FARMER_CSV_URL,
+                cookie_header=cookie_header,
+                log=log_fn
+            )
             log_fn("✓ ALL DONE!")
         except Exception as e:
             log_fn(f"✗ ERROR: {e}")
         finally:
-            session.close()
             JOB_STATUS["running"] = False
 
     threading.Thread(target=worker, daemon=True).start()
-    return jsonify({"status": "started", "message": "Login & Automation start ho gaya!"})
+
+    return jsonify({
+        "status": "started",
+        "message": f"Loaded {farmer_count} farmers. Automation start ho gaya!"
+    })
 
 
 if __name__ == "__main__":
